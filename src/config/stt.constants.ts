@@ -54,7 +54,8 @@ export const SPEECH_TO_TEXT_PROVIDERS = [
     curl: `curl -X POST "https://api.elevenlabs.io/v1/speech-to-text" \\
       -H "xi-api-key: {{API_KEY}}" \\
       -F "file={{AUDIO}}" \\
-      -F "model_id={{MODEL}}"`,
+      -F "model_id={{MODEL}}" \\
+      -F "tag_audio_events=false"`,
     responseContentPath: "text",
     streaming: false,
   },

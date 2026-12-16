@@ -99,7 +99,8 @@ export function ThemeProvider({
 
     // Apply backdrop filter when transparency is active
     if (transparency > 0) {
-      root.style.setProperty("--backdrop-blur", "blur(12px)");
+      // Frosted-glass material: heavy blur + saturation boost, like macOS vibrancy.
+      root.style.setProperty("--backdrop-blur", "blur(24px) saturate(1.6)");
     } else {
       root.style.setProperty("--backdrop-blur", "none");
     }

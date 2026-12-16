@@ -6,6 +6,7 @@ import {
   EyeOff,
   KeyIcon,
   LoaderIcon,
+  Mic,
   Sparkles,
   TrashIcon,
 } from "lucide-react";
@@ -24,17 +25,57 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Switch,
 } from "@/components";
-import { STORAGE_KEYS } from "@/config";
-import { safeLocalStorage } from "@/lib";
+import { getLocalKeys, refreshLocalKeys } from "@/lib/storage";
 
 const GEMINI_MODELS = [
-  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite (Fast, Recommended)" },
-  { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash" },
-  { id: "gemini-flash-latest", label: "Gemini Flash Latest" },
-  { id: "gemini-pro-latest", label: "Gemini Pro Latest" },
+  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (fastest, recommended)" },
+  { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash (smarter, a bit slower)" },
+  { id: "gemini-flash-latest", label: "Gemini Flash (latest alias)" },
+  { id: "gemini-pro-latest", label: "Gemini Pro (latest alias, slowest)" },
 ];
+
+type SttEngine = "gemini-stt" | "elevenlabs-stt";
+
+const ELEVENLABS_MODEL = "scribe_v2";
+
+const SecretInput = ({
+  value,
+  onChange,
+  placeholder,
+  onEnter,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  onEnter: () => void;
+}) => {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="relative flex-1">
+      <Input
+        type={show ? "text" : "password"}
+        placeholder={placeholder}
+        value={value}
+        autoComplete="off"
+        spellCheck={false}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && onEnter()}
+        className="h-10 pr-10 border-1 border-input/50 focus:border-primary/50 font-mono text-xs"
+      />
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        onClick={() => setShow((p) => !p)}
+        className="absolute right-1 top-1/2 -translate-y-1/2 h-8 w-8"
+        title={show ? "Hide key" : "Show key"}
+      >
+        {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+      </Button>
+    </div>
+  );
+};
 
 export const PluelyApiSetup = () => {
   const {
@@ -44,38 +85,41 @@ export const PluelyApiSetup = () => {
     onSetSelectedSttProvider,
   } = useApp();
 
-  const existingKey =
-    selectedAIProvider?.provider === "gemini"
-      ? selectedAIProvider?.variables?.api_key || ""
-      : "";
-  const existingModel =
-    selectedAIProvider?.provider === "gemini" &&
-    selectedAIProvider?.variables?.model
-      ? selectedAIProvider.variables.model
-      : "gemini-3.5-flash-lite";
-
-  const [apiKey, setApiKey] = useState(existingKey);
-  const [model, setModel] = useState(existingModel);
+  const [apiKey, setApiKey] = useState("");
+  const [model, setModel] = useState("gemini-3.5-flash-lite");
   const [customModel, setCustomModel] = useState("");
-  const [showKey, setShowKey] = useState(false);
-  const [applyToStt, setApplyToStt] = useState(true);
-  const [isTesting, setIsTesting] = useState(false);
+  const [sttEngine, setSttEngine] = useState<SttEngine>("gemini-stt");
+  const [elevenKey, setElevenKey] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
+  // Load current values (keys come from the Keychain, not localStorage).
   useEffect(() => {
-    if (selectedAIProvider?.provider === "gemini") {
-      setApiKey(selectedAIProvider.variables?.api_key || "");
-      const m = selectedAIProvider.variables?.model || "gemini-3.5-flash-lite";
+    refreshLocalKeys().then((keys) => {
+      setApiKey(keys.gemini || "");
+      setElevenKey(keys.elevenlabs || "");
+      const m =
+        keys.model ||
+        (selectedAIProvider?.provider === "gemini"
+          ? selectedAIProvider.variables?.model
+          : "") ||
+        "gemini-3.5-flash-lite";
       if (GEMINI_MODELS.some((g) => g.id === m)) {
         setModel(m);
-        setCustomModel("");
       } else {
         setModel("custom");
         setCustomModel(m);
       }
-    }
-  }, [selectedAIProvider]);
+      const engine =
+        (keys.sttProvider as SttEngine) ||
+        (selectedSttProvider?.provider === "elevenlabs-stt"
+          ? "elevenlabs-stt"
+          : "gemini-stt");
+      setSttEngine(engine);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const resolvedModel =
     model === "custom" ? customModel.trim() || "gemini-3.5-flash-lite" : model;
@@ -85,99 +129,102 @@ export const PluelyApiSetup = () => {
       selectedAIProvider?.variables?.api_key?.trim()
   );
 
-  const saveGeminiConfig = (keyToSave: string, modelToSave: string) => {
-    const trimmedKey = keyToSave.trim();
-    const aiConfig = {
+  const clearMessages = () => {
+    setError(null);
+    setSuccess(null);
+  };
+
+  /** Save keys to the Keychain first, then update in-memory provider state. */
+  const persist = async (geminiKey: string, eleven: string) => {
+    await invoke("save_local_gemini_config", {
+      apiKey: geminiKey,
+      model: resolvedModel,
+      elevenlabsApiKey: eleven,
+      sttProvider: sttEngine,
+    });
+    await refreshLocalKeys();
+
+    onSetSelectedAIProvider({
       provider: "gemini",
-      variables: {
-        api_key: trimmedKey,
-        model: modelToSave,
-      },
-    };
-    onSetSelectedAIProvider(aiConfig);
-    safeLocalStorage.setItem(
-      STORAGE_KEYS.SELECTED_AI_PROVIDER,
-      JSON.stringify(aiConfig)
-    );
+      variables: { api_key: geminiKey, model: resolvedModel },
+    });
 
-    if (applyToStt) {
-      const sttConfig = {
+    if (sttEngine === "elevenlabs-stt" && eleven) {
+      onSetSelectedSttProvider({
+        provider: "elevenlabs-stt",
+        variables: { api_key: eleven, model: ELEVENLABS_MODEL },
+      });
+    } else {
+      onSetSelectedSttProvider({
         provider: "gemini-stt",
-        variables: {
-          api_key: trimmedKey,
-          model: modelToSave,
-        },
-      };
-      onSetSelectedSttProvider(sttConfig);
-      safeLocalStorage.setItem(
-        STORAGE_KEYS.SELECTED_STT_PROVIDER,
-        JSON.stringify(sttConfig)
-      );
+        variables: { api_key: geminiKey, model: resolvedModel },
+      });
     }
+  };
 
-    invoke("save_local_gemini_config", {
-      apiKey: trimmedKey,
-      model: modelToSave,
-    }).catch(() => {});
+  const verifyGemini = async (key: string): Promise<string | null> => {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+          resolvedModel
+        )}`,
+        { headers: { "x-goog-api-key": key } }
+      );
+      if (res.ok) return null;
+      try {
+        const j = await res.json();
+        return j?.error?.message || `Gemini API returned ${res.status}`;
+      } catch {
+        return `Gemini API returned ${res.status}`;
+      }
+    } catch {
+      return null; // Offline: save anyway.
+    }
   };
 
   const handleSave = async () => {
-    const trimmedKey = apiKey.trim();
-    if (!trimmedKey) {
-      setError("Please enter your Gemini API key");
-      setSuccess(null);
+    const key = apiKey.trim();
+    const eleven = elevenKey.trim();
+    clearMessages();
+    if (!key) {
+      setError("Please enter your Gemini API key.");
       return;
     }
-
-    setIsTesting(true);
-    setError(null);
-    setSuccess(null);
-
+    if (sttEngine === "elevenlabs-stt" && !eleven) {
+      setError("Enter your ElevenLabs API key, or switch speech-to-text to Gemini.");
+      return;
+    }
+    setIsSaving(true);
     try {
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-          resolvedModel
-        )}?key=${encodeURIComponent(trimmedKey)}`
-      );
-
-      if (!response.ok) {
-        let message = `Gemini API returned ${response.status}`;
-        try {
-          const errJson = await response.json();
-          if (errJson?.error?.message) {
-            message = errJson.error.message;
-          }
-        } catch {
-          // Ignore JSON parse error
-        }
-        setError(message);
+      const problem = await verifyGemini(key);
+      if (problem) {
+        setError(problem);
         return;
       }
-
-      saveGeminiConfig(trimmedKey, resolvedModel);
+      await persist(key, eleven);
       setSuccess(
-        `Saved! Gemini (${resolvedModel}) is active locally${
-          applyToStt ? " for both Ask and Listen/Voice modes" : ""
+        `Saved to your macOS Keychain. Answers: ${resolvedModel}. Speech-to-text: ${
+          sttEngine === "elevenlabs-stt" ? "ElevenLabs Scribe v2" : "Gemini"
         }.`
       );
     } catch (err) {
-      // Save locally anyway in case user is offline or behind a proxy
-      saveGeminiConfig(trimmedKey, resolvedModel);
-      setSuccess(
-        `Saved locally (${resolvedModel}). Note: network check could not reach Google API (${
-          err instanceof Error ? err.message : "offline"
-        }).`
+      setError(
+        `Could not save: ${err instanceof Error ? err.message : String(err)}`
       );
     } finally {
-      setIsTesting(false);
+      setIsSaving(false);
     }
   };
 
-  const handleClear = () => {
+  const handleClear = async () => {
+    clearMessages();
     setApiKey("");
-    saveGeminiConfig("", resolvedModel);
-    setError(null);
-    setSuccess("Gemini API key cleared.");
+    try {
+      await persist("", getLocalKeys().elevenlabs || elevenKey.trim());
+      setSuccess("Gemini API key removed from this Mac.");
+    } catch (err) {
+      setError(String(err));
+    }
   };
 
   return (
@@ -187,12 +234,12 @@ export const PluelyApiSetup = () => {
           <div className="space-y-1">
             <CardTitle className="text-md lg:text-lg flex items-center gap-2">
               <Sparkles className="size-4 text-primary" />
-              Gemini API Configuration (Free Local Mode)
+              Your keys
             </CardTitle>
             <CardDescription className="text-xs lg:text-sm">
-              Your Gemini API key stays strictly on this device. All Pluely
-              features — transparent overlay, screen capture, shortcuts, and
-              audio transcription — are unlocked locally.
+              Keys are stored in the macOS Keychain and only ever sent to
+              Google (and ElevenLabs, if you choose it). No telemetry, no
+              account, no update server.
             </CardDescription>
           </div>
           {isConfigured && (
@@ -204,70 +251,26 @@ export const PluelyApiSetup = () => {
         </div>
       </CardHeader>
 
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-5">
         <div className="space-y-2">
-          <Label className="text-xs lg:text-sm font-medium">
-            Gemini API Key
-          </Label>
+          <Label className="text-xs lg:text-sm font-medium">Gemini API key</Label>
           <div className="flex gap-2">
-            <div className="relative flex-1">
-              <Input
-                type={showKey ? "text" : "password"}
-                placeholder="AIzaSy..."
-                value={apiKey}
-                onChange={(e) => {
-                  setApiKey(e.target.value);
-                  setError(null);
-                  setSuccess(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    handleSave();
-                  }
-                }}
-                className="h-10 pr-10 border-1 border-input/50 focus:border-primary/50"
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                onClick={() => setShowKey((prev) => !prev)}
-                className="absolute right-1 top-1/2 -translate-y-1/2 h-8 w-8"
-                title={showKey ? "Hide key" : "Show key"}
-              >
-                {showKey ? (
-                  <EyeOff className="h-4 w-4" />
-                ) : (
-                  <Eye className="h-4 w-4" />
-                )}
-              </Button>
-            </div>
-
-            <Button
-              onClick={handleSave}
-              disabled={isTesting || !apiKey.trim()}
-              className="h-10 px-4"
-            >
-              {isTesting ? (
-                <>
-                  <LoaderIcon className="h-4 w-4 animate-spin" />
-                  Verifying...
-                </>
-              ) : (
-                <>
-                  <KeyIcon className="h-4 w-4" />
-                  Save Key
-                </>
-              )}
-            </Button>
-
+            <SecretInput
+              value={apiKey}
+              placeholder="AIzaSy..."
+              onChange={(v) => {
+                setApiKey(v);
+                clearMessages();
+              }}
+              onEnter={handleSave}
+            />
             {isConfigured && (
               <Button
                 variant="destructive"
                 size="icon"
                 onClick={handleClear}
                 className="h-10 w-10 shrink-0"
-                title="Remove Gemini API Key"
+                title="Remove Gemini API key"
               >
                 <TrashIcon className="h-4 w-4" />
               </Button>
@@ -277,9 +280,7 @@ export const PluelyApiSetup = () => {
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-2">
-            <Label className="text-xs lg:text-sm font-medium">
-              Gemini Model
-            </Label>
+            <Label className="text-xs lg:text-sm font-medium">Answer model</Label>
             <Select value={model} onValueChange={setModel}>
               <SelectTrigger className="w-full h-10 border-1 border-input/50">
                 <SelectValue placeholder="Choose Gemini model" />
@@ -290,72 +291,91 @@ export const PluelyApiSetup = () => {
                     {m.label}
                   </SelectItem>
                 ))}
-                <SelectItem value="custom">Custom model ID...</SelectItem>
+                <SelectItem value="custom">Custom model ID…</SelectItem>
               </SelectContent>
             </Select>
-          </div>
-
-          {model === "custom" ? (
-            <div className="space-y-2">
-              <Label className="text-xs lg:text-sm font-medium">
-                Custom Model ID
-              </Label>
+            {model === "custom" && (
               <Input
-                placeholder="e.g., gemini-2.5-flash-lite"
+                placeholder="e.g. gemini-3.1-flash-lite"
                 value={customModel}
                 onChange={(e) => setCustomModel(e.target.value)}
                 className="h-10 border-1 border-input/50"
               />
-            </div>
-          ) : (
-            <div className="flex items-center justify-between p-3 rounded-xl border border-border/60 bg-muted/20">
-              <div className="space-y-0.5 pr-2">
-                <Label className="text-xs lg:text-sm font-medium">
-                  Use for Voice &amp; Listen Mode (STT)
-                </Label>
-                <p className="text-[11px] text-muted-foreground">
-                  Transcribe mic and system audio with the same Gemini key
-                </p>
-              </div>
-              <Switch
-                checked={applyToStt}
-                onCheckedChange={setApplyToStt}
-                aria-label="Use Gemini for Speech-to-Text"
-              />
-            </div>
-          )}
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <Label className="text-xs lg:text-sm font-medium flex items-center gap-1.5">
+              <Mic className="size-3.5" /> Speech-to-text
+            </Label>
+            <Select
+              value={sttEngine}
+              onValueChange={(v) => {
+                setSttEngine(v as SttEngine);
+                clearMessages();
+              }}
+            >
+              <SelectTrigger className="w-full h-10 border-1 border-input/50">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="gemini-stt">
+                  Gemini (same key, free tier)
+                </SelectItem>
+                <SelectItem value="elevenlabs-stt">
+                  ElevenLabs Scribe v2 (most accurate)
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
         </div>
 
-        {model === "custom" && (
-          <div className="flex items-center justify-between p-3 rounded-xl border border-border/60 bg-muted/20">
-            <div className="space-y-0.5 pr-2">
-              <Label className="text-xs lg:text-sm font-medium">
-                Use for Voice &amp; Listen Mode (STT)
-              </Label>
-              <p className="text-[11px] text-muted-foreground">
-                Current STT provider:{" "}
-                {selectedSttProvider?.provider || "gemini-stt"}
-              </p>
-            </div>
-            <Switch
-              checked={applyToStt}
-              onCheckedChange={setApplyToStt}
-              aria-label="Use Gemini for Speech-to-Text"
+        {sttEngine === "elevenlabs-stt" && (
+          <div className="space-y-2">
+            <Label className="text-xs lg:text-sm font-medium">
+              ElevenLabs API key
+            </Label>
+            <SecretInput
+              value={elevenKey}
+              placeholder="sk_..."
+              onChange={(v) => {
+                setElevenKey(v);
+                clearMessages();
+              }}
+              onEnter={handleSave}
             />
+            <p className="text-[11px] text-muted-foreground">
+              ElevenLabs bills transcription per hour of audio; its free tier
+              has a monthly limit.
+            </p>
           </div>
         )}
 
-        {error && (
-          <div className="p-3 rounded-lg border border-destructive/30 bg-destructive/10 text-xs text-destructive">
-            {error}
-          </div>
-        )}
-
-        {success && (
-          <div className="p-3 rounded-lg border border-green-500/30 bg-green-500/10 text-xs text-green-700 dark:text-green-400">
-            {success}
-          </div>
-        )}
+        <div className="flex items-center gap-3">
+          <Button
+            onClick={handleSave}
+            disabled={isSaving || !apiKey.trim()}
+            className="h-10 px-5"
+          >
+            {isSaving ? (
+              <>
+                <LoaderIcon className="h-4 w-4 animate-spin" />
+                Verifying…
+              </>
+            ) : (
+              <>
+                <KeyIcon className="h-4 w-4" />
+                Save
+              </>
+            )}
+          </Button>
+          {error && <p className="text-xs text-destructive">{error}</p>}
+          {success && (
+            <p className="text-xs text-green-700 dark:text-green-400">
+              {success}
+            </p>
+          )}
+        </div>
       </CardContent>
     </Card>
   );

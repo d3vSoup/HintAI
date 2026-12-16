@@ -12,6 +12,7 @@ import {
   GlobeIcon,
   BugIcon,
   MessageSquareTextIcon,
+  BookOpenIcon,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { XIcon, GithubIcon } from "@/components";
@@ -28,6 +29,11 @@ export const useMenuItems = () => {
       icon: HomeIcon,
       label: "Dashboard",
       href: "/dashboard",
+    },
+    {
+      icon: BookOpenIcon,
+      label: "Knowledge",
+      href: "/knowledge",
     },
     {
       icon: MessagesSquare,
@@ -76,11 +82,11 @@ export const useMenuItems = () => {
     {
       icon: BugIcon,
       label: "Report a bug",
-      href: "https://github.com/iamsrikanthnani/pluely/issues/new?template=bug-report.yml",
+      href: "https://github.com/d3vSoup/HintAI/issues/new",
     },
     {
       icon: PowerIcon,
-      label: "Quit pluely",
+      label: "Quit HintAI",
       action: async () => {
         await invoke("exit_app");
       },
@@ -93,9 +99,9 @@ export const useMenuItems = () => {
     link: string;
   }[] = [
     {
-      title: "Website",
+      title: "Built on Pluely (upstream)",
       icon: GlobeIcon,
-      link: "https://pluely.com",
+      link: "https://github.com/iamsrikanthnani/pluely",
     },
     {
       title: "Github",

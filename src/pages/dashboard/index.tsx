@@ -50,7 +50,7 @@ const Dashboard = () => {
   return (
     <PageLayout
       title="Dashboard"
-      description="Local Pluely workspace powered by your own Gemini API key. Everything runs privately on your machine."
+      description="HintAI runs on your own Gemini key. Chats, files and saved answers stay on this Mac."
     >
       <PluelyApiSetup />
 

@@ -418,8 +418,32 @@ fn normalize_audio_level(samples: &[f32], target_rms: f32) -> Vec<f32> {
         .collect()
 }
 
+/// Speech-to-text only needs 16 kHz. Uploading 16 kHz instead of 44.1/48 kHz
+/// makes each clip ~3x smaller, so transcription comes back faster.
+const STT_SAMPLE_RATE: u32 = 16_000;
+
+/// Box-filter downsample (averaging acts as a simple anti-alias low-pass).
+fn downsample_for_stt(sample_rate: u32, input: &[f32]) -> (u32, Vec<f32>) {
+    if sample_rate <= STT_SAMPLE_RATE || input.is_empty() {
+        return (sample_rate, input.to_vec());
+    }
+    let ratio = sample_rate as f64 / STT_SAMPLE_RATE as f64;
+    let out_len = (input.len() as f64 / ratio).floor() as usize;
+    let mut out = Vec::with_capacity(out_len);
+    for i in 0..out_len {
+        let start = (i as f64 * ratio) as usize;
+        let end = (((i + 1) as f64 * ratio) as usize).min(input.len()).max(start + 1);
+        let slice = &input[start..end];
+        out.push(slice.iter().sum::<f32>() / slice.len() as f32);
+    }
+    (STT_SAMPLE_RATE, out)
+}
+
 // Convert samples to WAV base64 (with proper error handling)
 fn samples_to_wav_b64(sample_rate: u32, mono_f32: &[f32]) -> Result<String, String> {
+    let (sample_rate, resampled) = downsample_for_stt(sample_rate, mono_f32);
+    let mono_f32: &[f32] = &resampled;
+
     // Validate sample rate
     if !(8000..=96000).contains(&sample_rate) {
         error!("Invalid sample rate: {}", sample_rate);

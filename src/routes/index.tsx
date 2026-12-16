@@ -11,6 +11,7 @@ import {
   Screenshot,
   Chats,
   Responses,
+  Knowledge,
 } from "@/pages";
 import { DashboardLayout } from "@/layouts";
 
@@ -21,6 +22,7 @@ export default function AppRoutes() {
         <Route path="/" element={<App />} />
         <Route element={<DashboardLayout />}>
           <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/knowledge" element={<Knowledge />} />
           <Route path="/chats" element={<Chats />} />
           <Route path="/system-prompts" element={<SystemPrompts />} />
           <Route path="/chats/view/:conversationId" element={<ViewChat />} />

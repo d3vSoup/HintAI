@@ -37,10 +37,44 @@ pub struct StorageResult {
     selected_pluely_model: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Default)]
+/// Local provider config. API keys live in the macOS Keychain; the JSON file
+/// only keeps non-secret preferences (model, STT engine).
+#[derive(Debug, Serialize, Deserialize, Default, Clone)]
 pub struct LocalGeminiConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
+    #[serde(default)]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elevenlabs_api_key: Option<String>,
+    #[serde(default)]
+    pub stt_provider: Option<String>,
+}
+
+const KEYCHAIN_SERVICE: &str = "com.local.pluely-free";
+
+#[cfg(target_os = "macos")]
+fn keychain_get(account: &str) -> Option<String> {
+    keyring::Entry::new(KEYCHAIN_SERVICE, account)
+        .ok()?
+        .get_password()
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+}
+
+#[cfg(target_os = "macos")]
+fn keychain_set(account: &str, value: Option<&str>) -> Result<(), String> {
+    let entry = keyring::Entry::new(KEYCHAIN_SERVICE, account)
+        .map_err(|e| format!("Keychain error: {}", e))?;
+    match value {
+        Some(v) if !v.trim().is_empty() => entry
+            .set_password(v.trim())
+            .map_err(|e| format!("Failed to save to Keychain: {}", e)),
+        _ => {
+            let _ = entry.delete_credential();
+            Ok(())
+        }
+    }
 }
 
 fn get_local_gemini_config_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -55,15 +89,67 @@ fn get_local_gemini_config_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app_data_dir.join("local_api_config.json"))
 }
 
-#[tauri::command]
-pub async fn get_local_gemini_config(app: AppHandle) -> Result<LocalGeminiConfig, String> {
-    let config_path = get_local_gemini_config_path(&app)?;
+fn read_config_file(app: &AppHandle) -> Result<LocalGeminiConfig, String> {
+    let config_path = get_local_gemini_config_path(app)?;
     if !config_path.exists() {
         return Ok(LocalGeminiConfig::default());
     }
     let content = fs::read_to_string(&config_path)
         .map_err(|e| format!("Failed to read local API config: {}", e))?;
-    let config: LocalGeminiConfig = serde_json::from_str(&content).unwrap_or_default();
+    Ok(serde_json::from_str(&content).unwrap_or_default())
+}
+
+fn write_config_file(app: &AppHandle, config: &LocalGeminiConfig) -> Result<(), String> {
+    let config_path = get_local_gemini_config_path(app)?;
+    let content = serde_json::to_string_pretty(config)
+        .map_err(|e| format!("Failed to serialize local API config: {}", e))?;
+    fs::write(&config_path, content)
+        .map_err(|e| format!("Failed to write local API config: {}", e))
+}
+
+fn clean(value: &str) -> Option<String> {
+    let v = value.trim();
+    if v.is_empty() {
+        None
+    } else {
+        Some(v.to_string())
+    }
+}
+
+#[tauri::command]
+pub async fn get_local_gemini_config(app: AppHandle) -> Result<LocalGeminiConfig, String> {
+    #[allow(unused_mut)]
+    let mut config = read_config_file(&app)?;
+
+    #[cfg(target_os = "macos")]
+    {
+        // One-time migration: move plaintext keys from the JSON file into the Keychain.
+        let mut migrated = false;
+        if let Some(k) = config.api_key.take() {
+            if keychain_set("gemini_api_key", Some(&k)).is_ok() {
+                migrated = true;
+            } else {
+                config.api_key = Some(k);
+            }
+        }
+        if let Some(k) = config.elevenlabs_api_key.take() {
+            if keychain_set("elevenlabs_api_key", Some(&k)).is_ok() {
+                migrated = true;
+            } else {
+                config.elevenlabs_api_key = Some(k);
+            }
+        }
+        if migrated {
+            let _ = write_config_file(&app, &config);
+        }
+        if config.api_key.is_none() {
+            config.api_key = keychain_get("gemini_api_key");
+        }
+        if config.elevenlabs_api_key.is_none() {
+            config.elevenlabs_api_key = keychain_get("elevenlabs_api_key");
+        }
+    }
+
     Ok(config)
 }
 
@@ -72,25 +158,36 @@ pub async fn save_local_gemini_config(
     app: AppHandle,
     api_key: String,
     model: String,
+    elevenlabs_api_key: Option<String>,
+    stt_provider: Option<String>,
 ) -> Result<(), String> {
-    let config_path = get_local_gemini_config_path(&app)?;
-    let config = LocalGeminiConfig {
-        api_key: if api_key.trim().is_empty() {
-            None
-        } else {
-            Some(api_key.trim().to_string())
+    let previous = read_config_file(&app).unwrap_or_default();
+    #[allow(unused_mut)]
+    let mut config = LocalGeminiConfig {
+        api_key: clean(&api_key),
+        model: clean(&model),
+        // None means "leave unchanged" so older callers don't wipe the key.
+        elevenlabs_api_key: match &elevenlabs_api_key {
+            Some(k) => clean(k),
+            None => previous.elevenlabs_api_key.clone(),
         },
-        model: if model.trim().is_empty() {
-            None
-        } else {
-            Some(model.trim().to_string())
+        stt_provider: match &stt_provider {
+            Some(p) => clean(p),
+            None => previous.stt_provider.clone(),
         },
     };
-    let content = serde_json::to_string_pretty(&config)
-        .map_err(|e| format!("Failed to serialize local API config: {}", e))?;
-    fs::write(&config_path, content)
-        .map_err(|e| format!("Failed to write local API config: {}", e))?;
-    Ok(())
+
+    #[cfg(target_os = "macos")]
+    {
+        keychain_set("gemini_api_key", config.api_key.as_deref())?;
+        config.api_key = None;
+        if elevenlabs_api_key.is_some() {
+            keychain_set("elevenlabs_api_key", config.elevenlabs_api_key.as_deref())?;
+        }
+        config.elevenlabs_api_key = None;
+    }
+
+    write_config_file(&app, &config)
 }
 
 #[tauri::command]

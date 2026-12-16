@@ -233,7 +233,7 @@ export async function fetchSTT(params: STTParams): Promise<string> {
     const transcription = (getByPath(data, path) || "").trim();
 
     if (!transcription) {
-      if (provider.id === "gemini-stt") {
+      if (provider.id === "gemini-stt" || provider.id === "elevenlabs-stt") {
         return "";
       }
       return [...warnings, "No transcription found"].join("; ");

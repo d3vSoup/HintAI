@@ -18,9 +18,9 @@ export interface CustomizableState {
 }
 
 export const DEFAULT_CUSTOMIZABLE_STATE: CustomizableState = {
-  appIcon: { isVisible: true },
+  appIcon: { isVisible: false },
   alwaysOnTop: { isEnabled: true },
-  autostart: { isEnabled: true },
+  autostart: { isEnabled: false },
   cursor: { type: "invisible" },
 };
 
@@ -35,6 +35,14 @@ export const getCustomizableState = (): CustomizableState => {
     }
 
     const parsedState = JSON.parse(stored);
+
+    // HintAI v2: switch existing installs to stealth defaults once
+    // (Dock icon hidden). The user can turn it back on in Settings.
+    if (!localStorage.getItem("hintai_v2_stealth_defaults")) {
+      parsedState.appIcon = { isVisible: false };
+      localStorage.setItem(STORAGE_KEYS.CUSTOMIZABLE, JSON.stringify(parsedState));
+      localStorage.setItem("hintai_v2_stealth_defaults", "true");
+    }
 
     return {
       appIcon: parsedState.appIcon || DEFAULT_CUSTOMIZABLE_STATE.appIcon,

@@ -39,7 +39,7 @@ const DEFAULT_VAD_CONFIG: VadConfig = {
   hop_size: 1024,
   sensitivity_rms: 0.012, // Much less sensitive - only real speech
   peak_threshold: 0.035, // Higher threshold - filters clicks/noise
-  silence_chunks: 45, // ~1.0s of required silence
+  silence_chunks: 36, // ~0.8s of silence ends a segment (faster replies)
   min_speech_chunks: 7, // ~0.16s - captures short answers
   pre_speech_chunks: 12, // ~0.27s - enough to catch word start
   noise_gate_threshold: 0.003, // Stronger noise filtering
@@ -503,6 +503,7 @@ export function useSystemAudio() {
 
         try {
           for await (const chunk of fetchAIResponse({
+            useKnowledge: true,
             provider: usePluelyAPI ? undefined : provider,
             selectedProvider: selectedAIProvider,
             systemPrompt: prompt,

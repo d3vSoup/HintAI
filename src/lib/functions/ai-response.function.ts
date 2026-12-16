@@ -14,6 +14,7 @@ import { shouldUsePluelyAPI } from "./pluely.api";
 import { CHUNK_POLL_INTERVAL_MS } from "../chat-constants";
 import { getResponseSettings, RESPONSE_LENGTHS, LANGUAGES } from "@/lib";
 import { MARKDOWN_FORMATTING_INSTRUCTIONS } from "@/config/constants";
+import { getKnowledgeContext } from "../knowledge";
 
 function buildEnhancedSystemPrompt(baseSystemPrompt?: string): string {
   const responseSettings = getResponseSettings();
@@ -172,6 +173,8 @@ export async function* fetchAIResponse(params: {
   userMessage: string;
   imagesBase64?: string[];
   signal?: AbortSignal;
+  /** Search the local knowledge base and saved answers for this question. */
+  useKnowledge?: boolean;
 }): AsyncIterable<string> {
   try {
     const {
@@ -182,6 +185,7 @@ export async function* fetchAIResponse(params: {
       userMessage,
       imagesBase64 = [],
       signal,
+      useKnowledge = false,
     } = params;
 
     // Check if already aborted
@@ -189,7 +193,17 @@ export async function* fetchAIResponse(params: {
       return;
     }
 
-    const enhancedSystemPrompt = buildEnhancedSystemPrompt(systemPrompt);
+    let enhancedSystemPrompt = buildEnhancedSystemPrompt(systemPrompt);
+
+    // Local knowledge: runs in-memory (milliseconds), no extra API call.
+    if (useKnowledge) {
+      const knowledge = await getKnowledgeContext(userMessage);
+      enhancedSystemPrompt += knowledge.prompt;
+      if (knowledge.instantAnswer) {
+        // Show the user's saved answer immediately, before the model replies.
+        yield `**Saved answer**\n\n${knowledge.instantAnswer.answer}\n\n`;
+      }
+    }
 
     // Check if we should use Pluely API instead
     const usePluelyAPI = await shouldUsePluelyAPI();

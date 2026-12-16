@@ -1,6 +1,7 @@
 use base64::Engine;
-use image::codecs::png::PngEncoder;
-use image::{ColorType, GenericImageView, ImageEncoder};
+use image::codecs::jpeg::JpegEncoder;
+use image::imageops::FilterType;
+use image::{ColorType, DynamicImage, GenericImageView, ImageEncoder, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,6 +10,37 @@ use std::{thread, time::Duration};
 use tauri::Emitter;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 use xcap::Monitor;
+
+
+/// Longest edge sent to the model. Retina screens are ~3000px wide; 1920 keeps
+/// text legible while cutting upload size (and latency) by roughly 10x vs PNG.
+const MAX_AI_IMAGE_EDGE: u32 = 1920;
+const AI_JPEG_QUALITY: u8 = 82;
+
+/// Downscale (if needed) and JPEG-encode a capture, returning base64.
+pub fn encode_for_ai(image: RgbaImage) -> Result<String, String> {
+    let (w, h) = image.dimensions();
+    let longest = w.max(h);
+    let image = if longest > MAX_AI_IMAGE_EDGE {
+        let scale = MAX_AI_IMAGE_EDGE as f32 / longest as f32;
+        let nw = ((w as f32 * scale).round() as u32).max(1);
+        let nh = ((h as f32 * scale).round() as u32).max(1);
+        image::imageops::resize(&image, nw, nh, FilterType::Triangle)
+    } else {
+        image
+    };
+    let rgb = DynamicImage::ImageRgba8(image).to_rgb8();
+    let mut buffer = Vec::with_capacity((rgb.width() * rgb.height() / 4) as usize);
+    JpegEncoder::new_with_quality(&mut buffer, AI_JPEG_QUALITY)
+        .write_image(
+            rgb.as_raw(),
+            rgb.width(),
+            rgb.height(),
+            ColorType::Rgb8.into(),
+        )
+        .map_err(|e| format!("Failed to encode JPEG: {}", e))?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(buffer))
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SelectionCoords {
@@ -229,18 +261,8 @@ pub async fn capture_selected_area(
     // Crop the image to the selected area
     let cropped = monitor_info.image.view(x, y, width, height).to_image();
 
-    // Encode to PNG and base64
-    let mut png_buffer = Vec::new();
-    PngEncoder::new(&mut png_buffer)
-        .write_image(
-            cropped.as_raw(),
-            cropped.width(),
-            cropped.height(),
-            ColorType::Rgba8.into(),
-        )
-        .map_err(|e| format!("Failed to encode to PNG: {}", e))?;
-
-    let base64_str = base64::engine::general_purpose::STANDARD.encode(png_buffer);
+    // Downscale + JPEG-encode for a small, fast upload
+    let base64_str = encode_for_ai(cropped)?;
 
     captured_monitors.clear();
     drop(captured_monitors);
@@ -374,18 +396,7 @@ pub async fn capture_to_base64(window: tauri::WebviewWindow) -> Result<String, S
         let image = monitor
             .capture_image()
             .map_err(|e| format!("Failed to capture image: {}", e))?;
-        let mut png_buffer = Vec::new();
-        PngEncoder::new(&mut png_buffer)
-            .write_image(
-                image.as_raw(),
-                image.width(),
-                image.height(),
-                ColorType::Rgba8.into(),
-            )
-            .map_err(|e| format!("Failed to encode to PNG: {}", e))?;
-        let base64_str = base64::engine::general_purpose::STANDARD.encode(png_buffer);
-
-        Ok(base64_str)
+        encode_for_ai(image)
     })
     .await
     .map_err(|e| format!("Task panicked: {}", e))?

@@ -20,6 +20,15 @@ export function setByPath(obj: any, path: string, value: any): void {
   current[keys[keys.length - 1].replace(/\[(\d+)\]/g, ".$1")] = value;
 }
 
+/** Detect an image's MIME type from the first bytes of its base64 data. */
+export function detectImageMime(base64: string): string {
+  if (base64.startsWith("/9j/")) return "image/jpeg";
+  if (base64.startsWith("iVBORw0KGgo")) return "image/png";
+  if (base64.startsWith("R0lGOD")) return "image/gif";
+  if (base64.startsWith("UklGR")) return "image/webp";
+  return "image/png";
+}
+
 export async function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -99,10 +108,10 @@ export function processUserMessageTemplate(
         const imageParts =
           imagesBase64.length > 0
             ? imagesBase64.map((img) => {
-                const partStr = JSON.stringify(imageTemplate).replace(
-                  /\{\{IMAGE\}\}/g,
-                  img
-                );
+                // Label the image with its real type (screenshots are JPEG).
+                const partStr = JSON.stringify(imageTemplate)
+                  .replace(/image\/png/g, detectImageMime(img))
+                  .replace(/\{\{IMAGE\}\}/g, img);
                 return JSON.parse(partStr);
               })
             : [];

@@ -9,6 +9,7 @@ import {
   Markdown,
   Switch,
   CopyButton,
+  SaveAnswerButton,
 } from "@/components";
 import { UseCompletionReturn } from "@/types";
 import { MessageHistory } from "./MessageHistory";
@@ -124,6 +125,14 @@ export const Input = ({
                   }}
                 />
               </div>
+              <SaveAnswerButton
+                question={
+                  [...conversationHistory]
+                    .sort((a, b) => (b?.timestamp ?? 0) - (a?.timestamp ?? 0))
+                    .find((m) => m?.role === "user")?.content || ""
+                }
+                answer={response}
+              />
               <CopyButton content={response} />
               <Button
                 size="icon"

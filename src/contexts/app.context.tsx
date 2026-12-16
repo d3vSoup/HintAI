@@ -5,7 +5,12 @@ import {
   STORAGE_KEYS,
 } from "@/config";
 import { getPlatform, safeLocalStorage } from "@/lib";
-import { getShortcutsConfig } from "@/lib/storage";
+import {
+  getShortcutsConfig,
+  isKeychainProvider,
+  refreshLocalKeys,
+  withKeychainKey,
+} from "@/lib/storage";
 import {
   getCustomizableState,
   setCustomizableState,
@@ -18,6 +23,7 @@ import {
   updateCursorType,
 } from "@/lib/storage";
 import { IContextType, ScreenshotConfig, TYPE_PROVIDER } from "@/types";
+import { preloadKnowledge } from "@/lib/knowledge";
 import curl2Json from "@bany/curl-to-json";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -246,7 +252,12 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     );
     if (savedSelectedAi) {
       try {
-        setSelectedAIProvider(JSON.parse(savedSelectedAi));
+        const parsedAi = JSON.parse(savedSelectedAi);
+        setSelectedAIProvider(withKeychainKey(parsedAi));
+        // Keys live in the Keychain; re-read in case another window changed them.
+        refreshLocalKeys().then(() =>
+          setSelectedAIProvider(withKeychainKey(parsedAi))
+        );
       } catch {
         setSelectedAIProvider({
           provider: "gemini",
@@ -261,7 +272,11 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     );
     if (savedSelectedStt) {
       try {
-        setSelectedSttProvider(JSON.parse(savedSelectedStt));
+        const parsedStt = JSON.parse(savedSelectedStt);
+        setSelectedSttProvider(withKeychainKey(parsedStt));
+        refreshLocalKeys().then(() =>
+          setSelectedSttProvider(withKeychainKey(parsedStt))
+        );
       } catch {
         setSelectedSttProvider({
           provider: "gemini-stt",
@@ -342,6 +357,8 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   // Load data on mount
   useEffect(() => {
     const initializeApp = async () => {
+      // Build the local knowledge index in the background so answers are instant.
+      preloadKnowledge();
       await getActiveLicenseStatus();
 
       try {
@@ -356,38 +373,59 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
           } catch {}
         }
 
-        // If localStorage doesn't have an API key yet, check local app_data_dir config
-        if (!hasApiKey) {
+        // Gemini / ElevenLabs keys are stored in the macOS Keychain, not localStorage.
+        const localKeys = await refreshLocalKeys();
+        const parseCfg = (raw: string | null) => {
           try {
-            const localCfg = await invoke<{
-              api_key?: string;
-              model?: string;
-            }>("get_local_gemini_config");
-            if (localCfg?.api_key?.trim()) {
-              const key = localCfg.api_key.trim();
-              const model = localCfg.model?.trim() || "gemini-3.5-flash-lite";
-              const aiCfg = {
-                provider: "gemini",
-                variables: { api_key: key, model },
-              };
-              const sttCfg = {
-                provider: "gemini-stt",
-                variables: { api_key: key, model },
-              };
-              setSelectedAIProvider(aiCfg);
-              setSelectedSttProvider(sttCfg);
-              safeLocalStorage.setItem(
-                STORAGE_KEYS.SELECTED_AI_PROVIDER,
-                JSON.stringify(aiCfg)
-              );
-              safeLocalStorage.setItem(
-                STORAGE_KEYS.SELECTED_STT_PROVIDER,
-                JSON.stringify(sttCfg)
-              );
-              hasApiKey = true;
-            }
-          } catch (cfgErr) {
-            console.debug("Local Gemini config read skipped:", cfgErr);
+            return raw ? JSON.parse(raw) : null;
+          } catch {
+            return null;
+          }
+        };
+        const aiSaved = parseCfg(savedAi);
+        const sttSaved = parseCfg(
+          safeLocalStorage.getItem(STORAGE_KEYS.SELECTED_STT_PROVIDER)
+        );
+        const model = localKeys.model || "gemini-3.5-flash-lite";
+
+        if (!hasApiKey && localKeys.gemini) {
+          const aiBase =
+            aiSaved?.provider === "gemini"
+              ? aiSaved
+              : { provider: "gemini", variables: { model } };
+          setSelectedAIProvider(withKeychainKey(aiBase));
+          safeLocalStorage.setItem(
+            STORAGE_KEYS.SELECTED_AI_PROVIDER,
+            JSON.stringify(aiBase)
+          );
+          hasApiKey = true;
+        }
+
+        // Pick the STT engine (Gemini by default, ElevenLabs if chosen and keyed).
+        const sttIsCustom =
+          sttSaved?.provider && !isKeychainProvider(sttSaved.provider);
+        if (!sttIsCustom) {
+          const wantStt =
+            localKeys.sttProvider || sttSaved?.provider || "gemini-stt";
+          let sttBase: { provider: string; variables: Record<string, string> } | null =
+            null;
+          if (wantStt === "elevenlabs-stt" && localKeys.elevenlabs) {
+            sttBase =
+              sttSaved?.provider === "elevenlabs-stt"
+                ? sttSaved
+                : { provider: "elevenlabs-stt", variables: { model: "scribe_v2" } };
+          } else if (localKeys.gemini) {
+            sttBase =
+              sttSaved?.provider === "gemini-stt"
+                ? sttSaved
+                : { provider: "gemini-stt", variables: { model } };
+          }
+          if (sttBase) {
+            setSelectedSttProvider(withKeychainKey(sttBase));
+            safeLocalStorage.setItem(
+              STORAGE_KEYS.SELECTED_STT_PROVIDER,
+              JSON.stringify(sttBase)
+            );
           }
         }
 
@@ -472,8 +510,9 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     });
 
     const unlistenShow = listen("handle-app-icon-on-show", async () => {
-      // Always show app icon when window is shown, regardless of user setting
-      await handleAppIconVisibility(true);
+      // Stealth: only show the Dock icon if the user chose to keep it visible.
+      const currentState = getCustomizableState();
+      await handleAppIconVisibility(currentState.appIcon.isVisible);
     });
 
     return () => {
