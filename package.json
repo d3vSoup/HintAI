@@ -4,30 +4,26 @@
   "version": "0.2.0",
   "description": "HintAI - a private, local, free AI overlay for meetings and screens, running on your own Gemini key.",
   "author": {
-    "name": "Srikanth Nani",
-    "email": "mail@srikanthnani.com",
-    "url": "https://www.srikanthnani.com"
+    "name": "d3vSoup",
+    "url": "https://github.com/d3vSoup"
   },
   "license": "GPL-3.0",
-  "homepage": "https://github.com/iamsrikanthnani/pluely#readme",
+  "homepage": "https://github.com/d3vSoup/HintAI#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/iamsrikanthnani/pluely.git"
+    "url": "git+https://github.com/d3vSoup/HintAI.git"
   },
   "bugs": {
-    "url": "https://github.com/iamsrikanthnani/pluely/issues"
+    "url": "https://github.com/d3vSoup/HintAI/issues"
   },
   "keywords": [
     "ai-assistant",
     "tauri",
     "desktop-app",
     "privacy-first",
-    "open-source",
     "meeting-assistant",
     "speech-to-text",
-    "llm",
-    "chatgpt",
-    "claude",
+    "gemini",
     "cluely-alternative",
     "typescript",
     "react",

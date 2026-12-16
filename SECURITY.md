@@ -1,11 +1,8 @@
 # Security Policy
 
-If you believe you have found a security vulnerability, we encourage you to let us know right away.
+If you find a security vulnerability in HintAI, please report it privately using GitHub's
+[private vulnerability reporting](https://github.com/d3vSoup/HintAI/security/advisories/new)
+for this repository. Please do not open a public issue for security problems.
 
-We will investigate all legitimate reports and do our best to quickly fix the problem.
-
-Our preference is that you make use of GitHub's private vulnerability reporting feature to disclose potential security vulnerabilities in our Open Source Software.
-
-To do this, please visit the [Security tab](https://github.com/iamsrikanthnani/pluely/security) of the repository and click the **"Report a vulnerability"** button.
-
-For urgent matters, you can also contact us at [support@pluely.com](mailto:support@pluely.com).
+HintAI stores API keys in the macOS Keychain and sends data only to the AI providers you configure.
+Reports about key handling, window capture protection, or the local database are especially welcome.
